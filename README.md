@@ -5,7 +5,8 @@ Open-source, multi-OS desktop utility app using pure Go + Fyne v2:
 - Computer status monitoring (CPU, RAM, swap, disk, host info, temperature)
 - Space usage checks (large files, duplicate files)
 - Safe cleanup (junk scan + delete flow)
-- Junk scan covers common cache/temp/log paths across macOS, Windows, and Linux (including macOS `~/Library/Caches`, `~/Library/Logs`, `~/.Trash`, `~/.npm`, CoreSimulator caches, and `/Library/Caches`)
+- Junk scan covers OS/dev cache paths per platform, temp folders with age filtering, old installers, stale `node_modules`, and stale `.angular/cache`
+- UI includes Dark/Light theme toggle, scan cancel actions, and selectable clean with Trash or permanent delete
 
 ## Structure
 

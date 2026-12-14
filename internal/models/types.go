@@ -49,7 +49,12 @@ type FileItem struct {
 	IsDir      bool      `json:"isDir"`
 }
 
-type JunkItem = FileItem
+type JunkItem struct {
+	Category     string    `json:"category"`
+	Path         string    `json:"path"`
+	Size         int64     `json:"size"`
+	LastModified time.Time `json:"lastModified"`
+}
 
 type DuplicateGroup struct {
 	Hash  string     `json:"hash"`

@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Bios-Marcel/wastebasket/v2"
+
 	"pk-computer-utility/internal/models"
 )
 
@@ -24,7 +26,7 @@ func NewService() (*Service, error) {
 	return &Service{protectedPaths: protected}, nil
 }
 
-func (s *Service) Clean(paths []string, confirmed bool) (models.CleanResult, error) {
+func (s *Service) Clean(paths []string, useTrash bool, confirmed bool) (models.CleanResult, error) {
 	if !confirmed {
 		return models.CleanResult{}, fmt.Errorf("clean operation not confirmed")
 	}
@@ -32,7 +34,7 @@ func (s *Service) Clean(paths []string, confirmed bool) (models.CleanResult, err
 	result := models.CleanResult{
 		DeletedPaths: make([]string, 0, len(paths)),
 		Failed:       map[string]string{},
-		UsedTrash:    false,
+		UsedTrash:    useTrash,
 	}
 
 	for _, path := range paths {
@@ -48,7 +50,13 @@ func (s *Service) Clean(paths []string, confirmed bool) (models.CleanResult, err
 			continue
 		}
 
-		if err := os.RemoveAll(clean); err != nil {
+		var err error
+		if useTrash {
+			err = wastebasket.Trash(clean)
+		} else {
+			err = os.RemoveAll(clean)
+		}
+		if err != nil {
 			result.Failed[path] = err.Error()
 			continue
 		}
@@ -86,17 +94,23 @@ func defaultProtectedPaths() map[string]struct{} {
 		} {
 			protected[normalizePath(p)] = struct{}{}
 		}
-	default:
+	case "darwin":
 		for _, p := range []string{
 			"/System",
 			"/usr",
 			"/bin",
 			"/sbin",
-			"/etc",
-			"/Library",
-			"/Applications",
-			"/",
+			"/private/var/vm",
 		} {
+			protected[normalizePath(p)] = struct{}{}
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			protected[normalizePath(filepath.Join(home, "Library", "Application Support"))] = struct{}{}
+			protected[normalizePath(filepath.Join(home, "Library", "Containers"))] = struct{}{}
+			protected[normalizePath(filepath.Join(home, "Library", "Keychains"))] = struct{}{}
+		}
+	default:
+		for _, p := range []string{"/System", "/usr", "/bin", "/sbin", "/private/var/vm"} {
 			protected[normalizePath(p)] = struct{}{}
 		}
 	}

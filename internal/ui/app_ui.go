@@ -3,15 +3,20 @@ package ui
 import (
 	"context"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"pk-computer-utility/internal/cleaner"
@@ -40,12 +45,15 @@ type AppUI struct {
 	junkBusy     *widget.ProgressBarInfinite
 	junkList     *widget.CheckGroup
 	junkMap      map[string]models.JunkItem
+	junkTotal    *widget.Label
+	junkCancel   context.CancelFunc
 
 	largeProgress *widget.Label
 	largeStatus   *widget.Label
 	largeBusy     *widget.ProgressBarInfinite
 	largeList     *widget.CheckGroup
 	largeMap      map[string]models.FileItem
+	largeCancel   context.CancelFunc
 
 	dupProgress *widget.Label
 	dupStatus   *widget.Label
@@ -53,6 +61,10 @@ type AppUI struct {
 	dupList     *widget.CheckGroup
 	dupMap      map[string]models.FileItem
 	dupGroups   []models.DuplicateGroup
+	dupCancel   context.CancelFunc
+
+	useDarkTheme bool
+	mu           sync.Mutex
 }
 
 func NewAppUI(window fyne.Window, monitorService *monitor.Service, cleanerService *cleaner.Service) *AppUI {
@@ -67,11 +79,26 @@ func NewAppUI(window fyne.Window, monitorService *monitor.Service, cleanerServic
 }
 
 func (u *AppUI) Build() {
-	systemTab := container.NewTabItem("System Monitor", u.buildSystemMonitorTab())
-	junkTab := container.NewTabItem("Junk & Dev Cleaner", u.buildJunkTab())
-	largeTab := container.NewTabItem("Large Files (>250MB)", u.buildLargeFilesTab())
-	dupTab := container.NewTabItem("Duplicate Finder", u.buildDuplicatesTab())
-	u.window.SetContent(container.NewAppTabs(systemTab, junkTab, largeTab, dupTab))
+	systemTab := container.NewTabItemWithIcon("System Monitor", theme.ComputerIcon(), u.buildSystemMonitorTab())
+	junkTab := container.NewTabItemWithIcon("Junk & Dev Cleaner", theme.DeleteIcon(), u.buildJunkTab())
+	largeTab := container.NewTabItemWithIcon("Large Files (>250MB)", theme.FolderIcon(), u.buildLargeFilesTab())
+	dupTab := container.NewTabItemWithIcon("Duplicate Finder", theme.ContentCopyIcon(), u.buildDuplicatesTab())
+	tabs := container.NewAppTabs(systemTab, junkTab, largeTab, dupTab)
+
+	title := widget.NewLabelWithStyle("pk-computer-utility", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	themeSwitch := widget.NewCheck("Dark Theme", func(enabled bool) {
+		u.useDarkTheme = enabled
+		if app := fyne.CurrentApp(); app != nil {
+			app.Settings().SetTheme(&variantTheme{variant: theme.VariantLight})
+			if enabled {
+				app.Settings().SetTheme(&variantTheme{variant: theme.VariantDark})
+			}
+		}
+	})
+	themeSwitch.SetChecked(true)
+	header := container.NewHBox(widget.NewIcon(theme.HomeIcon()), title, layout.NewSpacer(), themeSwitch)
+
+	u.window.SetContent(container.NewBorder(header, nil, nil, nil, tabs))
 }
 
 func (u *AppUI) StartBackgroundMonitor(ctx context.Context) {
@@ -101,15 +128,14 @@ func (u *AppUI) buildSystemMonitorTab() fyne.CanvasObject {
 	u.diskLabel = widget.NewLabel("Disk: -")
 	u.hostLabel = widget.NewLabel("Host: -")
 
-	return container.NewVBox(
-		widget.NewLabelWithStyle("Live system status", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		u.cpuLabel, u.cpuBar,
-		u.memLabel, u.memBar,
-		u.swapLabel, u.swapBar,
-		u.thermalLabel,
-		u.diskLabel,
-		u.hostLabel,
-	)
+	return container.NewPadded(container.NewGridWithColumns(2,
+		u.metricCard("CPU", u.cpuLabel, u.cpuBar),
+		u.metricCard("Memory", u.memLabel, u.memBar),
+		u.metricCard("Swap", u.swapLabel, u.swapBar),
+		u.metricCard("Thermal", u.thermalLabel),
+		u.metricCard("Disk Partitions", u.diskLabel),
+		u.metricCard("Host", u.hostLabel),
+	))
 }
 
 func (u *AppUI) buildJunkTab() fyne.CanvasObject {
@@ -117,10 +143,16 @@ func (u *AppUI) buildJunkTab() fyne.CanvasObject {
 	u.junkStatus = widget.NewLabel("Ready")
 	u.junkBusy = widget.NewProgressBarInfinite()
 	u.junkBusy.Hide()
-	u.junkList = widget.NewCheckGroup(nil, nil)
+	u.junkList = widget.NewCheckGroup(nil, func(_ []string) {
+		u.updateJunkSelectedTotal()
+	})
+	u.junkTotal = widget.NewLabelWithStyle("Reclaimable: 0 B", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 
-	scanBtn := widget.NewButton("Scan Junk", func() {
+	scanBtn := widget.NewButton("Scan", func() {
 		u.scanJunk()
+	})
+	cancelBtn := widget.NewButton("Cancel", func() {
+		u.cancelJunkScan()
 	})
 	cleanBtn := widget.NewButton("Clean Selected", func() {
 		u.cleanJunkSelected()
@@ -128,11 +160,12 @@ func (u *AppUI) buildJunkTab() fyne.CanvasObject {
 
 	return container.NewBorder(
 		container.NewVBox(
-			widget.NewLabelWithStyle("Caches, installers, stale node_modules", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			container.NewHBox(scanBtn, cleanBtn),
+			widget.NewLabelWithStyle("Category | Path | Last Modified | Size", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			container.NewHBox(scanBtn, cancelBtn, cleanBtn),
 			u.junkBusy,
 			u.junkProgress,
 			u.junkStatus,
+			u.metricCard("Total Reclaimable Space", u.junkTotal),
 		),
 		nil, nil, nil,
 		container.NewVScroll(u.junkList),
@@ -146,17 +179,14 @@ func (u *AppUI) buildLargeFilesTab() fyne.CanvasObject {
 	u.largeBusy.Hide()
 	u.largeList = widget.NewCheckGroup(nil, nil)
 
-	scanBtn := widget.NewButton("Scan Large Files", func() {
-		u.scanLargeFiles()
-	})
-	cleanBtn := widget.NewButton("Delete Selected", func() {
-		u.cleanLargeSelected()
-	})
+	scanBtn := widget.NewButton("Scan", func() { u.scanLargeFiles() })
+	cancelBtn := widget.NewButton("Cancel", func() { u.cancelLargeScan() })
+	cleanBtn := widget.NewButton("Clean Selected", func() { u.cleanLargeSelected() })
 
 	return container.NewBorder(
 		container.NewVBox(
-			widget.NewLabelWithStyle("Files larger than 250MB", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			container.NewHBox(scanBtn, cleanBtn),
+			widget.NewLabelWithStyle("Large files in user folders", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			container.NewHBox(scanBtn, cancelBtn, cleanBtn),
 			u.largeBusy,
 			u.largeProgress,
 			u.largeStatus,
@@ -173,20 +203,15 @@ func (u *AppUI) buildDuplicatesTab() fyne.CanvasObject {
 	u.dupBusy.Hide()
 	u.dupList = widget.NewCheckGroup(nil, nil)
 
-	scanBtn := widget.NewButton("Scan Duplicates", func() {
-		u.scanDuplicates()
-	})
-	smartSelectBtn := widget.NewButton("Smart Select Duplicates", func() {
-		u.smartSelectDuplicates()
-	})
-	cleanBtn := widget.NewButton("Delete Selected", func() {
-		u.cleanDuplicateSelected()
-	})
+	scanBtn := widget.NewButton("Scan", func() { u.scanDuplicates() })
+	cancelBtn := widget.NewButton("Cancel", func() { u.cancelDupScan() })
+	smartBtn := widget.NewButton("Smart Select Duplicates", func() { u.smartSelectDuplicates() })
+	cleanBtn := widget.NewButton("Clean Selected", func() { u.cleanDuplicateSelected() })
 
 	return container.NewBorder(
 		container.NewVBox(
-			widget.NewLabelWithStyle("Duplicate files by size + partial/full hash", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			container.NewHBox(scanBtn, smartSelectBtn, cleanBtn),
+			widget.NewLabelWithStyle("Grouped duplicates (size -> partial hash -> full hash)", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			container.NewHBox(scanBtn, cancelBtn, smartBtn, cleanBtn),
 			u.dupBusy,
 			u.dupProgress,
 			u.dupStatus,
@@ -196,50 +221,19 @@ func (u *AppUI) buildDuplicatesTab() fyne.CanvasObject {
 	)
 }
 
-func (u *AppUI) updateSystemMetrics(ctx context.Context) {
-	metrics, err := u.monitor.CollectSystemMetrics(ctx)
-	if err != nil {
-		fyne.Do(func() {
-			u.hostLabel.SetText("Host: failed to collect metrics")
-		})
-		return
-	}
-
-	var firstDisk string
-	if len(metrics.Disks) > 0 {
-		d := metrics.Disks[0]
-		firstDisk = fmt.Sprintf("%s used %.1f%% (%s/%s)", d.Path, d.UsedPercent, formatBytes(d.Used), formatBytes(d.Total))
-	} else {
-		firstDisk = "n/a"
-	}
-
-	thermal := metrics.Thermal.Status
-	if metrics.Thermal.Celsius != nil {
-		thermal = fmt.Sprintf("%.1f°C (%s)", *metrics.Thermal.Celsius, metrics.Thermal.Source)
-	}
-	if thermal == "" {
-		thermal = "n/a"
-	}
-
-	fyne.Do(func() {
-		u.cpuBar.SetValue(metrics.CPUPercent / 100.0)
-		u.cpuLabel.SetText(fmt.Sprintf("CPU: %.1f%%", metrics.CPUPercent))
-
-		memRatio := ratio(metrics.MemoryUsed, metrics.MemoryTotal)
-		u.memBar.SetValue(memRatio)
-		u.memLabel.SetText(fmt.Sprintf("Memory: %s / %s", formatBytes(metrics.MemoryUsed), formatBytes(metrics.MemoryTotal)))
-
-		swapRatio := ratio(metrics.SwapUsed, metrics.SwapTotal)
-		u.swapBar.SetValue(swapRatio)
-		u.swapLabel.SetText(fmt.Sprintf("Swap: %s / %s", formatBytes(metrics.SwapUsed), formatBytes(metrics.SwapTotal)))
-
-		u.thermalLabel.SetText("Thermal: " + thermal)
-		u.diskLabel.SetText("Disk: " + firstDisk)
-		u.hostLabel.SetText(fmt.Sprintf("Host: %s | %s %s | uptime %s", metrics.Host.Hostname, metrics.Host.Platform, metrics.Host.PlatformVersion, formatDuration(metrics.Host.UptimeSeconds)))
-	})
+func (u *AppUI) metricCard(title string, rows ...fyne.CanvasObject) fyne.CanvasObject {
+	body := make([]fyne.CanvasObject, 0, len(rows)+1)
+	body = append(body, widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+	body = append(body, rows...)
+	bg := canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
+	return container.NewMax(bg, container.NewPadded(container.NewVBox(body...)))
 }
 
 func (u *AppUI) scanJunk() {
+	u.cancelJunkScan()
+	ctx, cancel := context.WithCancel(context.Background())
+	u.junkCancel = cancel
+
 	fyne.Do(func() {
 		u.junkBusy.Show()
 		u.junkStatus.SetText("Scanning...")
@@ -247,10 +241,8 @@ func (u *AppUI) scanJunk() {
 	})
 
 	go func() {
-		items, err := scanner.ScanJunk(context.Background(), scanner.DefaultWorkers(), func(scanned int64) {
-			fyne.Do(func() {
-				u.junkProgress.SetText(fmt.Sprintf("Scanned files: %d", scanned))
-			})
+		items, err := scanner.ScanJunk(ctx, scanner.DefaultWorkers(), func(scanned int64) {
+			fyne.Do(func() { u.junkProgress.SetText(fmt.Sprintf("Scanned files: %d", scanned)) })
 		})
 		if err != nil {
 			fyne.Do(func() {
@@ -262,10 +254,12 @@ func (u *AppUI) scanJunk() {
 
 		options := make([]string, 0, len(items))
 		lookup := make(map[string]models.JunkItem, len(items))
+		var reclaim uint64
 		for _, item := range items {
-			label := fileLabel(item.Path, item.Size)
+			label := junkLabel(item)
 			options = append(options, label)
 			lookup[label] = item
+			reclaim += uint64(max64(0, item.Size))
 		}
 		fyne.Do(func() {
 			u.junkMap = lookup
@@ -273,13 +267,18 @@ func (u *AppUI) scanJunk() {
 			u.junkList.Selected = nil
 			u.junkList.Refresh()
 			u.junkBusy.Hide()
+			u.junkTotal.SetText("Reclaimable: " + formatBytes(reclaim))
 			u.junkStatus.SetText(fmt.Sprintf("Found %d junk candidates", len(items)))
 		})
 	}()
 }
 
 func (u *AppUI) scanLargeFiles() {
+	u.cancelLargeScan()
+	ctx, cancel := context.WithCancel(context.Background())
+	u.largeCancel = cancel
 	roots := defaultScanRoots()
+
 	fyne.Do(func() {
 		u.largeBusy.Show()
 		u.largeStatus.SetText("Scanning...")
@@ -287,10 +286,8 @@ func (u *AppUI) scanLargeFiles() {
 	})
 
 	go func() {
-		items, err := scanner.ScanLargeFiles(context.Background(), roots, scanner.DefaultLargeFileThreshold, scanner.DefaultWorkers(), func(scanned int64) {
-			fyne.Do(func() {
-				u.largeProgress.SetText(fmt.Sprintf("Scanned files: %d", scanned))
-			})
+		items, err := scanner.ScanLargeFiles(ctx, roots, scanner.DefaultLargeFileThreshold, scanner.DefaultWorkers(), func(scanned int64) {
+			fyne.Do(func() { u.largeProgress.SetText(fmt.Sprintf("Scanned files: %d", scanned)) })
 		})
 		if err != nil {
 			fyne.Do(func() {
@@ -319,7 +316,11 @@ func (u *AppUI) scanLargeFiles() {
 }
 
 func (u *AppUI) scanDuplicates() {
+	u.cancelDupScan()
+	ctx, cancel := context.WithCancel(context.Background())
+	u.dupCancel = cancel
 	roots := defaultScanRoots()
+
 	fyne.Do(func() {
 		u.dupBusy.Show()
 		u.dupStatus.SetText("Scanning...")
@@ -327,10 +328,8 @@ func (u *AppUI) scanDuplicates() {
 	})
 
 	go func() {
-		groups, err := scanner.ScanDuplicates(context.Background(), roots, scanner.DefaultWorkers(), func(scanned int64) {
-			fyne.Do(func() {
-				u.dupProgress.SetText(fmt.Sprintf("Scanned files: %d", scanned))
-			})
+		groups, err := scanner.ScanDuplicates(ctx, roots, scanner.DefaultWorkers(), func(scanned int64) {
+			fyne.Do(func() { u.dupProgress.SetText(fmt.Sprintf("Scanned files: %d", scanned)) })
 		})
 		if err != nil {
 			fyne.Do(func() {
@@ -342,7 +341,9 @@ func (u *AppUI) scanDuplicates() {
 
 		options := make([]string, 0)
 		lookup := make(map[string]models.FileItem)
-		for _, g := range groups {
+		for idx, g := range groups {
+			header := fmt.Sprintf("----- Group %d (%d files, %s each) -----", idx+1, len(g.Files), formatBytes(uint64(g.Size)))
+			options = append(options, header)
 			for _, file := range g.Files {
 				label := fmt.Sprintf("[dup %s] %s", shortHash(g.Hash), fileLabel(file.Path, file.Size))
 				options = append(options, label)
@@ -359,6 +360,72 @@ func (u *AppUI) scanDuplicates() {
 			u.dupStatus.SetText(fmt.Sprintf("Found %d duplicate groups", len(groups)))
 		})
 	}()
+}
+
+func (u *AppUI) cancelJunkScan() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.junkCancel != nil {
+		u.junkCancel()
+		u.junkCancel = nil
+	}
+}
+
+func (u *AppUI) cancelLargeScan() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.largeCancel != nil {
+		u.largeCancel()
+		u.largeCancel = nil
+	}
+}
+
+func (u *AppUI) cancelDupScan() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.dupCancel != nil {
+		u.dupCancel()
+		u.dupCancel = nil
+	}
+}
+
+func (u *AppUI) updateSystemMetrics(ctx context.Context) {
+	metrics, err := u.monitor.CollectSystemMetrics(ctx)
+	if err != nil {
+		fyne.Do(func() {
+			u.hostLabel.SetText("Host: failed to collect metrics")
+		})
+		return
+	}
+
+	diskParts := make([]string, 0, len(metrics.Disks))
+	for _, d := range metrics.Disks {
+		diskParts = append(diskParts, fmt.Sprintf("%s %.1f%%", d.Path, d.UsedPercent))
+	}
+	thermal := metrics.Thermal.Status
+	if metrics.Thermal.Celsius != nil {
+		thermal = fmt.Sprintf("%.1f°C (%s)", *metrics.Thermal.Celsius, metrics.Thermal.Source)
+	}
+	if thermal == "" {
+		thermal = "n/a"
+	}
+
+	fyne.Do(func() {
+		u.cpuBar.SetValue(metrics.CPUPercent / 100.0)
+		u.cpuLabel.SetText(fmt.Sprintf("%s %.1f%%", usageBadge(metrics.CPUPercent), metrics.CPUPercent))
+
+		memPct := ratio(metrics.MemoryUsed, metrics.MemoryTotal) * 100
+		u.memBar.SetValue(memPct / 100)
+		u.memLabel.SetText(fmt.Sprintf("%s %s / %s", usageBadge(memPct), formatBytes(metrics.MemoryUsed), formatBytes(metrics.MemoryTotal)))
+
+		swapPct := ratio(metrics.SwapUsed, metrics.SwapTotal) * 100
+		u.swapBar.SetValue(swapPct / 100)
+		u.swapLabel.SetText(fmt.Sprintf("%s %s / %s", usageBadge(swapPct), formatBytes(metrics.SwapUsed), formatBytes(metrics.SwapTotal)))
+
+		u.thermalLabel.SetText(thermal)
+		u.diskLabel.SetText(strings.Join(diskParts, " | "))
+		u.hostLabel.SetText(fmt.Sprintf("%s | %s %s | uptime %s", metrics.Host.Hostname, metrics.Host.Platform, metrics.Host.PlatformVersion, formatDuration(metrics.Host.UptimeSeconds)))
+	})
 }
 
 func (u *AppUI) cleanJunkSelected() {
@@ -403,7 +470,6 @@ func (u *AppUI) smartSelectDuplicates() {
 			}
 		}
 	}
-
 	fyne.Do(func() {
 		u.dupList.Selected = selected
 		u.dupList.Refresh()
@@ -417,20 +483,27 @@ func (u *AppUI) confirmAndDelete(paths []string, onDone func(summary string)) {
 		return
 	}
 
-	dialog.ShowConfirm(
-		"Confirm Delete",
-		fmt.Sprintf("Delete %d selected items permanently?", len(paths)),
+	useTrash := widget.NewCheck("Move to OS Trash (recommended)", nil)
+	useTrash.SetChecked(true)
+	content := container.NewVBox(
+		widget.NewLabel(fmt.Sprintf("Delete %d selected items?", len(paths))),
+		useTrash,
+	)
+
+	dialog.ShowCustomConfirm(
+		"Confirm Clean",
+		"Clean",
+		"Cancel",
+		content,
 		func(ok bool) {
 			if !ok {
 				onDone("Delete cancelled")
 				return
 			}
 			go func() {
-				result, err := u.cleaner.Clean(paths, true)
+				result, err := u.cleaner.Clean(paths, useTrash.Checked, true)
 				if err != nil {
-					fyne.Do(func() {
-						onDone("Delete failed: " + err.Error())
-					})
+					fyne.Do(func() { onDone("Delete failed: " + err.Error()) })
 					return
 				}
 				fyne.Do(func() {
@@ -440,6 +513,18 @@ func (u *AppUI) confirmAndDelete(paths []string, onDone func(summary string)) {
 		},
 		u.window,
 	)
+}
+
+func (u *AppUI) updateJunkSelectedTotal() {
+	var total uint64
+	for _, option := range u.junkList.Selected {
+		item, ok := u.junkMap[option]
+		if !ok {
+			continue
+		}
+		total += uint64(max64(0, item.Size))
+	}
+	u.junkTotal.SetText("Selected Reclaimable: " + formatBytes(total))
 }
 
 func selectedJunkPaths(selected []string, items map[string]models.JunkItem) []string {
@@ -467,7 +552,6 @@ func defaultScanRoots() []string {
 	if err != nil {
 		return []string{"."}
 	}
-
 	candidates := []string{
 		filepath.Join(home, "Downloads"),
 		filepath.Join(home, "Desktop"),
@@ -483,6 +567,10 @@ func defaultScanRoots() []string {
 		roots = append(roots, home)
 	}
 	return roots
+}
+
+func junkLabel(item models.JunkItem) string {
+	return fmt.Sprintf("[%s] %s | %s | %s", item.Category, item.Path, item.LastModified.Format("2006-01-02 15:04"), formatBytes(uint64(max64(0, item.Size))))
 }
 
 func fileLabel(path string, size int64) string {
@@ -505,6 +593,17 @@ func ratio(used, total uint64) float64 {
 		return 0
 	}
 	return float64(used) / float64(total)
+}
+
+func usageBadge(pct float64) string {
+	switch {
+	case pct >= 90:
+		return "🔴"
+	case pct >= 70:
+		return "🟠"
+	default:
+		return "🟢"
+	}
 }
 
 func formatBytes(size uint64) string {
@@ -532,4 +631,24 @@ func max64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+type variantTheme struct {
+	variant fyne.ThemeVariant
+}
+
+func (t *variantTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color.Color {
+	return theme.DefaultTheme().Color(name, t.variant)
+}
+
+func (t *variantTheme) Font(style fyne.TextStyle) fyne.Resource {
+	return theme.DefaultTheme().Font(style)
+}
+
+func (t *variantTheme) Icon(name fyne.ThemeIconName) fyne.Resource {
+	return theme.DefaultTheme().Icon(name)
+}
+
+func (t *variantTheme) Size(name fyne.ThemeSizeName) float32 {
+	return theme.DefaultTheme().Size(name)
 }

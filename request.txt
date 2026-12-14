@@ -1,6 +1,6 @@
 Act as a Senior Go Desktop Application Architect. My Go knowledge is 0, so please handle all terminal commands, dependency installations, and code generation cleanly.
 
-We are building an open-source, cross-platform desktop utility app named "pk-computer-utility" using **100% Pure Go** with the **Fyne v2 GUI toolkit** (`fyne.io/fyne/v2`)—no Node.js, Angular, or web frontend required.
+We are building an open-source, cross-platform desktop utility app named "pk-computer-utility" using **100% Pure Go** and the **Fyne v2 GUI toolkit** (`fyne.io/fyne/v2`) featuring a clean, modern, and polished native UI (custom dark/light theme support, rounded padded cards, system icons, color-coded progress bars, and clear visual hierarchy).
 
 ### Phase 1: Terminal Setup
 Please run the terminal commands to:
@@ -12,22 +12,32 @@ Please run the terminal commands to:
 
 ### Phase 2: Modular Architecture & Features
 Create a clean, beginner-friendly project structure with clear comments explaining Go concepts:
-1. `internal/models/types.go`: Data structs for SystemMetrics, DiskInfo, JunkItem, DuplicateGroup, and CleanResult.
+
+1. `internal/models/types.go`: Data structs for `SystemMetrics`, `DiskInfo`, `JunkItem` (Category, Path, Size, LastModified), `DuplicateGroup`, and `CleanResult`.
 2. `internal/monitor/system.go`: Real-time CPU %, RAM/Swap usage, Disk partitions, and Host info using `gopsutil/v4`.
 3. `internal/monitor/temp_darwin.go` (`//go:build darwin`) & `internal/monitor/temp_other.go` (`//go:build !darwin`): Safe cross-platform thermal/temperature reader that gracefully handles macOS permissions without crashing.
-4. `internal/scanner/junk.go`: Concurrent file scanner using `filepath.WalkDir` and `context.Context` cancellation to find:
-   - OS & Dev caches (`~/Library/Caches`, `%TEMP%`, `~/.cache`, `~/.npm`).
-   - Old installers in `Downloads` (`.dmg`, `.pkg`, `.exe`, `.msi`, `.deb` older than 14 days).
-   - Stale `node_modules` folders not modified in > 30 days (skip descending inside once matched).
-5. `internal/scanner/large_files.go`: Finds files > 250MB sorted by size descending.
+4. `internal/scanner/junk.go`: Concurrent file scanner using `filepath.WalkDir`, `os.UserHomeDir()`, `os.TempDir()`, and `context.Context` cancellation to scan OS-specific safe targets:
+   - **macOS (`runtime.GOOS == "darwin"`):**
+     - App Caches & Logs: `~/Library/Caches` (top-level app subdirectories), `~/Library/Logs`
+     - System Temp: `os.TempDir()` (only include items older than 3 days)
+     - Dev Caches: `~/.npm`, `~/Library/Caches/Yarn`, `~/.yarn/cache`, `~/Library/pnpm/store`, `~/.angular/cache`, `~/Library/Caches/Homebrew`, `~/Library/Caches/go-build`, `~/Library/Developer/Xcode/DerivedData`, `~/Library/Developer/CoreSimulator/Caches`
+   - **Windows (`runtime.GOOS == "windows"`):**
+     - `os.TempDir()` (`%TEMP%` older than 3 days), `~/AppData/Local/npm-cache`, `~/AppData/Local/Yarn/Cache`, `~/AppData/Local/pnpm/store`
+   - **Linux (`runtime.GOOS == "linux"`):**
+     - `~/.cache`, `/tmp` (older than 3 days), `~/.npm`, `~/.yarn/cache`, `~/.local/share/pnpm/store`
+   - **Cross-Platform Dev & Installers:**
+     - Unused installers in `~/Downloads` (`.dmg`, `.pkg`, `.exe`, `.msi`, `.deb`, `.AppImage` older than 14 days).
+     - Stale `node_modules` and `.angular/cache` directories inside user workspace folders not modified in > 30 days (use `filepath.SkipDir` immediately once matched to maximize speed).
+   - Gracefully ignore `os.ErrPermission` errors without stopping the scan.
+5. `internal/scanner/large_files.go`: Finds files > 250MB in user directories sorted by size descending.
 6. `internal/scanner/duplicates.go`: 3-step duplicate finder (exact byte size -> 4KB partial xxHash -> full xxHash).
-7. `internal/cleaner/cleaner.go`: Safe delete service with OS protected path guardrails and confirmation checks.
-8. `internal/ui/app_ui.go`: Modern Fyne v2 tabbed interface (`container.NewAppTabs`) featuring:
-   - **Tab 1: System Monitor** — Live updating progress bars and labels (updating safely via `fyne.Do()` every 2 seconds) for CPU, Memory, Swap, Thermal status, and Disk Space.
-   - **Tab 2: Junk & Dev Cleaner** — Scan button, progress indicator, selectable list (`widget.CheckGroup` or custom list with checkboxes) showing path + size, and "Clean Selected" button with confirmation dialog (`dialog.ShowConfirm`).
-   - **Tab 3: Large Files (>250MB)** — Scan and delete oversized unused files safely.
-   - **Tab 4: Duplicate Finder** — Group duplicate files, "Smart Select Duplicates" button (keeps oldest file), and clean button.
-9. `main.go`: Entry point initializing the Fyne app window (`1000x700`), starting background monitor goroutines, and launching the UI.
+7. `internal/cleaner/cleaner.go`: Safe delete service with strict **Protected Path Blocklist Guardrails** refusing to delete critical directories (`/System`, `/usr`, `/bin`, `/sbin`, `/private/var/vm`, `C:\Windows`, `C:\Program Files`, `~/Library/Application Support`, `~/Library/Containers`, `~/Library/Keychains`, and user home root). Support moving files to OS Trash or safe permanent deletion after confirmation.
+8. `internal/ui/app_ui.go`: Modern Fyne v2 interface (`container.NewAppTabs`) with a top header bar (app title + Dark/Light theme toggle) and 4 clean tabs:
+   - **Tab 1: System Monitor** — Grid of metric cards with live progress bars (updating safely via `fyne.Do()` every 2 seconds) for CPU, Memory, Swap, Thermal status, and Disk Partitions.
+   - **Tab 2: Junk & Dev Cleaner** — Scan & Cancel buttons, progress bar, total reclaimable space highlight card, scrollable list with checkboxes (Category tag, Path, Last Modified, Size in MB/GB), and "Clean Selected" button with confirmation dialog (`dialog.ShowConfirm`).
+   - **Tab 3: Large Files (>250MB)** — Scan and safely clean oversized unused files.
+   - **Tab 4: Duplicate Finder** — Visually grouped duplicate files, "Smart Select Duplicates" button (keeps oldest file), and clean button.
+9. `main.go`: Entry point initializing the Fyne app window (`1080x740`), starting background monitor goroutines, and launching the UI.
 
 ### Phase 3: Build & Verify
 Run `go mod tidy` and `go build -o pk-computer-utility .` to verify everything compiles cleanly with zero errors.

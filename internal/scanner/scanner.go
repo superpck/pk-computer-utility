@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"pk-computer-utility/internal/models"
 )
@@ -159,8 +158,4 @@ func WalkFiles(ctx context.Context, opts WalkOptions) error {
 		opts.OnProgress(atomic.LoadInt64(&scanned))
 	}
 	return nil
-}
-
-func isOlderThan(modifiedAt time.Time, days int) bool {
-	return time.Since(modifiedAt) > (time.Duration(days) * 24 * time.Hour)
 }

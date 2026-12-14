@@ -6,6 +6,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/theme"
 
 	"pk-computer-utility/internal/cleaner"
 	"pk-computer-utility/internal/monitor"
@@ -20,8 +21,9 @@ func main() {
 	}
 
 	fyneApp := app.NewWithID("com.superpck.pk-computer-utility")
+	fyneApp.Settings().SetTheme(theme.DefaultTheme())
 	window := fyneApp.NewWindow("pk-computer-utility")
-	window.Resize(fyne.NewSize(1000, 700))
+	window.Resize(fyne.NewSize(1080, 740))
 
 	appUI := ui.NewAppUI(window, monitorService, cleanerService)
 	appUI.Build()
