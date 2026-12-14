@@ -1,0 +1,10 @@
+# Go
+bin/
+dist/
+*.test
+*.out
+
+# Wails
+frontend/node_modules/
+frontend/dist/
+wailsjs/

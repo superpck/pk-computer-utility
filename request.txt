@@ -1,0 +1,32 @@
+Act as a Senior Go & Desktop Application Architect. We are building an open-source, cross-platform desktop utility application named "pk-computer-utility" using Go, Wails v2.
+
+Please set up the Go backend architecture and implement the core modules following these exact specifications:
+
+### 1. Project Structure
+Create the following clean directory structure inside the Go backend:
+- `internal/models/types.go`: Data structures (structs with JSON tags) for SystemMetrics, DiskUsage, FileItem, DuplicateGroup, and CleanResult.
+- `internal/monitor/system.go`: Cross-platform system monitoring using `github.com/shirou/gopsutil/v4` (CPU usage %, per-core usage, RAM used/total/swap, Disk partitions usage, Host uptime/OS info).
+- `internal/monitor/temp_darwin.go`: Build-tagged (`//go:build darwin`) thermal/temperature reader for macOS (supporting Apple Silicon & Intel without breaking builds; fallback gracefully to thermal pressure state if raw SMC sensors require root).
+- `internal/monitor/temp_other.go`: Build-tagged (`//go:build !darwin`) temperature reader for Linux/Windows using `gopsutil/v4/sensors`.
+- `internal/scanner/scanner.go`: Concurrent file scanner using `filepath.WalkDir` and a bounded Go worker pool (`sync.WaitGroup` + channels) with `context.Context` cancellation support.
+- `internal/scanner/junk.go`: Scans OS & Developer caches safely across macOS, Windows, and Linux:
+  1. OS Temp & User Caches (`~/Library/Caches`, `%TEMP%`, `/tmp`, `~/.cache`).
+  2. Unused installers in Downloads (`.dmg`, `.pkg`, `.exe`, `.msi`, `.deb`, `.AppImage` older than 14 days).
+  3. Stale `node_modules` directories not modified in the last 30 days (skip scanning inside `node_modules` recursively once found to maximize speed).
+- `internal/scanner/large_files.go`: Finds files larger than a configurable threshold (default 250MB), sorted descending by size.
+- `internal/scanner/duplicates.go`: High-speed duplicate file finder using a 3-stage pipeline:
+  1. Group files by exact byte size (ignore sizes < 1MB or unique sizes).
+  2. Compute partial hash (first 4KB) using `github.com/cespare/xxhash/v2`.
+  3. Compute full-file `xxhash` only for files matching both size and partial hash.
+- `internal/cleaner/cleaner.go`: Safe file deletion service with:
+  1. Hardcoded OS protected path guardrails (prevent deleting `/System`, `/usr`, `/bin`, `C:\Windows`, user root, etc.).
+  2. Option to move files to OS Trash/Recycle Bin or permanently delete (`os.RemoveAll`).
+- `app.go`: Expose clean, well-typed Wails bound methods for the Angular frontend, plus a background ticker emitting real-time `system:metrics` events every 2 seconds.
+
+### 2. Coding Standards & Requirements
+- Ensure all file paths use `filepath.Join` and `os.UserHomeDir()` for strict cross-platform compatibility (macOS, Windows, Linux).
+- Handle permission-denied errors (`os.ErrPermission`) gracefully during directory walks without aborting the entire scan.
+- Emit Wails runtime progress events (`scan:progress`) during long-running file scans so the UI stays responsive.
+- Write clean, idiomatic Go code with clear comments.
+
+Start by creating `internal/models/types.go` and the `internal/monitor/` package first, then proceed to `internal/scanner/`, `internal/cleaner/`, and `app.go`.
