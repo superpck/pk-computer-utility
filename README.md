@@ -5,6 +5,7 @@ Open-source, multi-OS desktop utility app using pure Go + Fyne v2:
 - Computer status monitoring (CPU, RAM, swap, disk, host info, temperature)
 - Space usage checks (large files, duplicate files)
 - Safe cleanup (junk scan + delete flow)
+- Junk scan covers common cache/temp/log paths across macOS, Windows, and Linux (including macOS `~/Library/Caches`, `~/Library/Logs`, `~/.Trash`, `~/.npm`, CoreSimulator caches, and `/Library/Caches`)
 
 ## Structure
 
@@ -31,7 +32,7 @@ go build -o pk-computer-utility .
 ## Build Scripts (per OS)
 
 ```bash
-# macOS (arm64 + amd64)
+# macOS (arm64 + amd64 binaries + .app bundle)
 bash scripts/build-macos.sh
 
 # Linux (arm64 + amd64)
@@ -39,9 +40,13 @@ bash scripts/build-linux.sh
 
 # Windows (arm64 + amd64)
 bash scripts/build-windows.sh
+
+# macOS launch without terminal-attached binary window
+bash scripts/run-macos.sh
 ```
 
-Artifacts are created in `dist/`.
+Artifacts are created in `dist/`.  
+For macOS, run `dist/pk-computer-utility.app` (or use `scripts/run-macos.sh`) to avoid terminal-attached execution.
 
 ## License
 

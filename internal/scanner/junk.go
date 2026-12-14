@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,16 +28,7 @@ func ScanJunk(ctx context.Context, workers int, onProgress func(int64)) ([]model
 		return nil, err
 	}
 
-	var roots []string
-	roots = append(roots, os.TempDir())
-	switch runtime.GOOS {
-	case "darwin":
-		roots = append(roots, filepath.Join(home, "Library", "Caches"), filepath.Join(home, ".npm"))
-	case "windows":
-		roots = append(roots, filepath.Join(home, "AppData", "Local", "Temp"), filepath.Join(home, ".npm"))
-	default:
-		roots = append(roots, "/tmp", filepath.Join(home, ".cache"), filepath.Join(home, ".npm"))
-	}
+	roots := junkScanRoots(home)
 
 	junk := make([]models.FileItem, 0, 256)
 	var mu sync.Mutex
@@ -113,4 +105,69 @@ func ScanJunk(ctx context.Context, workers int, onProgress func(int64)) ([]model
 		return junk[i].Size > junk[j].Size
 	})
 	return junk, nil
+}
+
+func junkScanRoots(home string) []string {
+	roots := []string{os.TempDir()}
+	switch runtime.GOOS {
+	case "darwin":
+		roots = append(roots,
+			filepath.Join(home, "Library", "Caches"),
+			filepath.Join(home, "Library", "Logs"),
+			filepath.Join(home, ".Trash"),
+			filepath.Join(home, ".npm"),
+			filepath.Join(home, "Library", "Developer", "CoreSimulator", "Caches"),
+			filepath.Join(home, "Library", "Developer", "Xcode", "DerivedData"),
+			filepath.Join(home, "Library", "Developer", "Xcode", "iOS DeviceSupport"),
+			filepath.Join(home, "Library", "Application Support", "Code", "Cache"),
+			filepath.Join(home, "Library", "Application Support", "Code", "CachedData"),
+			filepath.Join("/", "Library", "Caches"),
+			filepath.Join("/", "Library", "Logs"),
+			filepath.Join("/", "private", "var", "tmp"),
+		)
+	case "windows":
+		roots = append(roots,
+			filepath.Join(home, "AppData", "Local", "Temp"),
+			filepath.Join(home, "AppData", "Local", "Microsoft", "Windows", "INetCache"),
+			filepath.Join(home, "AppData", "Local", "CrashDumps"),
+			filepath.Join(home, ".npm"),
+		)
+	default:
+		roots = append(roots,
+			filepath.Join("/", "tmp"),
+			filepath.Join("/", "var", "tmp"),
+			filepath.Join(home, ".cache"),
+			filepath.Join(home, ".npm"),
+			filepath.Join(home, ".local", "share", "Trash", "files"),
+		)
+	}
+
+	return uniqueExistingDirs(roots)
+}
+
+func uniqueExistingDirs(paths []string) []string {
+	seen := make(map[string]struct{}, len(paths))
+	roots := make([]string, 0, len(paths))
+	for _, path := range paths {
+		clean := filepath.Clean(path)
+		if clean == "" {
+			continue
+		}
+		if _, ok := seen[clean]; ok {
+			continue
+		}
+		info, err := os.Stat(clean)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+				continue
+			}
+			continue
+		}
+		if !info.IsDir() {
+			continue
+		}
+		seen[clean] = struct{}{}
+		roots = append(roots, clean)
+	}
+	return roots
 }

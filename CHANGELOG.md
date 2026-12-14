@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
   - Linux/Windows sensor-based implementation.
 - Concurrent scanning modules:
   - Junk/cache scanner across macOS, Windows, Linux.
+  - Expanded cache/temp coverage (including macOS `~/Library/Caches`, `~/Library/Logs`, `~/.Trash`, `~/.npm`, CoreSimulator caches, `/Library/Caches`, `/Library/Logs`).
   - Large files scanner with configurable threshold (default 250MB).
   - Duplicate file scanner with size-group + partial-hash + full-hash pipeline.
 - Safe cleaner service with protected-path guardrails and explicit confirmation checks.
@@ -21,6 +22,7 @@ All notable changes to this project will be documented in this file.
   - `scripts/build-macos.sh`
   - `scripts/build-linux.sh`
   - `scripts/build-windows.sh`
+  - `scripts/run-macos.sh` for launching `.app` without terminal-attached binary execution.
 - Project metadata and docs:
   - MIT [LICENSE](./LICENSE)
   - [README.md](./README.md)
