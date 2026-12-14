@@ -10,7 +10,7 @@ type SystemMetrics struct {
 	MemoryTotal uint64          `json:"memoryTotal"`
 	SwapUsed    uint64          `json:"swapUsed"`
 	SwapTotal   uint64          `json:"swapTotal"`
-	Disks       []DiskUsage     `json:"disks"`
+	Disks       []DiskInfo      `json:"disks"`
 	Host        HostInfo        `json:"host"`
 	Thermal     TemperatureInfo `json:"thermal"`
 }
@@ -31,7 +31,7 @@ type TemperatureInfo struct {
 	Status    string   `json:"status,omitempty"`
 }
 
-type DiskUsage struct {
+type DiskInfo struct {
 	Path        string  `json:"path"`
 	FSType      string  `json:"fsType"`
 	Total       uint64  `json:"total"`
@@ -40,12 +40,16 @@ type DiskUsage struct {
 	UsedPercent float64 `json:"usedPercent"`
 }
 
+type DiskUsage = DiskInfo
+
 type FileItem struct {
 	Path       string    `json:"path"`
 	Size       int64     `json:"size"`
 	ModifiedAt time.Time `json:"modifiedAt"`
 	IsDir      bool      `json:"isDir"`
 }
+
+type JunkItem = FileItem
 
 type DuplicateGroup struct {
 	Hash  string     `json:"hash"`

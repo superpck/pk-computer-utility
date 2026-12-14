@@ -21,7 +21,7 @@ var installerExts = map[string]struct{}{
 	".appimage": {},
 }
 
-func ScanJunk(ctx context.Context, workers int, onProgress func(int64)) ([]models.FileItem, error) {
+func ScanJunk(ctx context.Context, workers int, onProgress func(int64)) ([]models.JunkItem, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -31,11 +31,11 @@ func ScanJunk(ctx context.Context, workers int, onProgress func(int64)) ([]model
 	roots = append(roots, os.TempDir())
 	switch runtime.GOOS {
 	case "darwin":
-		roots = append(roots, filepath.Join(home, "Library", "Caches"))
+		roots = append(roots, filepath.Join(home, "Library", "Caches"), filepath.Join(home, ".npm"))
 	case "windows":
-		roots = append(roots, filepath.Join(home, "AppData", "Local", "Temp"))
+		roots = append(roots, filepath.Join(home, "AppData", "Local", "Temp"), filepath.Join(home, ".npm"))
 	default:
-		roots = append(roots, "/tmp", filepath.Join(home, ".cache"))
+		roots = append(roots, "/tmp", filepath.Join(home, ".cache"), filepath.Join(home, ".npm"))
 	}
 
 	junk := make([]models.FileItem, 0, 256)

@@ -1,10 +1,7 @@
 # Go
 bin/
 dist/
+tmp/
 *.test
 *.out
-
-# Wails
-frontend/node_modules/
-frontend/dist/
-wailsjs/
+pk-computer-utility

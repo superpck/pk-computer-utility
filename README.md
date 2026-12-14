@@ -1,32 +1,47 @@
 # pk-computer-utility
 
-Open-source, multi-OS desktop utility backend (Go + Wails v2) for:
+Open-source, multi-OS desktop utility app using pure Go + Fyne v2:
 
 - Computer status monitoring (CPU, RAM, swap, disk, host info, temperature)
 - Space usage checks (large files, duplicate files)
-- Safe cleanup (junk scan + delete/trash flow)
+- Safe cleanup (junk scan + delete flow)
 
-## Backend Structure
+## Structure
 
 - `internal/models/types.go` shared API/data types
 - `internal/monitor/` system metrics + temperature readers (build-tagged per OS)
 - `internal/scanner/` concurrent scanners (junk, large files, duplicates)
 - `internal/cleaner/` safe delete service with protected-path guardrails
-- `app.go` Wails-bound app methods + realtime `system:metrics`/`scan:progress` events
+- `internal/ui/app_ui.go` Fyne tabbed desktop interface
+- `main.go` app entrypoint and monitor background loop
 
 ## Dependencies
 
+- `fyne.io/fyne/v2`
 - `github.com/shirou/gopsutil/v4`
 - `github.com/cespare/xxhash/v2`
-- `github.com/Bios-Marcel/wastebasket/v2`
-- `github.com/wailsapp/wails/v2`
 
 ## Quick Validate
 
 ```bash
 go mod tidy
-go test ./...
+go build -o pk-computer-utility .
 ```
+
+## Build Scripts (per OS)
+
+```bash
+# macOS (arm64 + amd64)
+bash scripts/build-macos.sh
+
+# Linux (arm64 + amd64)
+bash scripts/build-linux.sh
+
+# Windows (arm64 + amd64)
+bash scripts/build-windows.sh
+```
+
+Artifacts are created in `dist/`.
 
 ## License
 

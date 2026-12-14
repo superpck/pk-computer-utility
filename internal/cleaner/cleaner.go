@@ -7,8 +7,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Bios-Marcel/wastebasket/v2"
-
 	"pk-computer-utility/internal/models"
 )
 
@@ -26,11 +24,15 @@ func NewService() (*Service, error) {
 	return &Service{protectedPaths: protected}, nil
 }
 
-func (s *Service) Clean(paths []string, useTrash bool) (models.CleanResult, error) {
+func (s *Service) Clean(paths []string, confirmed bool) (models.CleanResult, error) {
+	if !confirmed {
+		return models.CleanResult{}, fmt.Errorf("clean operation not confirmed")
+	}
+
 	result := models.CleanResult{
 		DeletedPaths: make([]string, 0, len(paths)),
 		Failed:       map[string]string{},
-		UsedTrash:    useTrash,
+		UsedTrash:    false,
 	}
 
 	for _, path := range paths {
@@ -46,14 +48,8 @@ func (s *Service) Clean(paths []string, useTrash bool) (models.CleanResult, erro
 			continue
 		}
 
-		var deleteErr error
-		if useTrash {
-			deleteErr = wastebasket.Trash(clean)
-		} else {
-			deleteErr = os.RemoveAll(clean)
-		}
-		if deleteErr != nil {
-			result.Failed[path] = deleteErr.Error()
+		if err := os.RemoveAll(clean); err != nil {
+			result.Failed[path] = err.Error()
 			continue
 		}
 
